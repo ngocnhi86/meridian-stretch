@@ -11,7 +11,8 @@ jobs:
       - name: Chuan bi ma
         run: |
           mkdir -p work && cd work
-          git clone --recursive https://github.com/Signalsmith-Audio/signalsmith-stretch.git stretch
+          git clone --depth 1 https://github.com/Signalsmith-Audio/signalsmith-stretch.git stretch
+          git clone --depth 1 --branch 0.6.6 https://github.com/Signalsmith-Audio/linear.git linear
           cat > jni.cpp <<'EOF'
           #include <jni.h>
           #include <vector>
@@ -49,20 +50,8 @@ jobs:
         run: |
           cd work
           CXX=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++
-          build_it() {
-            INC="-I stretch -I stretch/include"
-            for d in $(find stretch -maxdepth 3 -type d -not -path '*/.git*'); do INC="$INC -I $d"; done
-            $CXX -std=c++17 -O3 -ffast-math -fPIC -shared $INC jni.cpp -o libmeridianstretch.so \
-              -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--gc-sections -llog >> log.txt 2>&1
-          }
-          echo "== ban moi nhat" >> log.txt
-          if ! build_it; then
-            for t in $(cd stretch && git tag --sort=-creatordate | head -8); do
-              echo "== thu ban $t" >> log.txt
-              (cd stretch && git checkout -q "$t" && git submodule update --init --recursive -q) || continue
-              if build_it; then break; fi
-            done
-          fi
+          $CXX -std=c++17 -O3 -ffast-math -fPIC -shared -I stretch -I linear/include jni.cpp -o libmeridianstretch.so \
+            -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--gc-sections -llog > log.txt 2>&1 || true
           (cd stretch && git log -1 --format='%H %d %s') >> log.txt
           ls -la libmeridianstretch.so >> log.txt 2>&1 || true
       - name: Dang ket qua
