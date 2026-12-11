@@ -1,0 +1,78 @@
+name: Bien dich Signalsmith Stretch
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chuan bi ma
+        run: |
+          mkdir -p work && cd work
+          git clone --recursive https://github.com/Signalsmith-Audio/signalsmith-stretch.git stretch
+          cat > jni.cpp <<'EOF'
+          #include <jni.h>
+          #include <vector>
+          #include "signalsmith-stretch.h"
+          typedef signalsmith::stretch::SignalsmithStretch<float> Stretch;
+          struct H { Stretch s; int ch; float rate; std::vector<float> a, b, c, d; };
+          template<class T> auto setT(T &s, float semi, float lim, int) -> decltype(s.setTransposeSemitones(semi, lim), void()) { s.setTransposeSemitones(semi, lim); }
+          template<class T> void setT(T &s, float semi, float, long) { s.setTransposeSemitones(semi); }
+          template<class T> auto setF(T &s, bool on, int) -> decltype(s.setFormantFactor(1.0f, true), void()) { s.setFormantFactor(1.0f, on); }
+          template<class T> void setF(T &, bool, long) {}
+          extern "C" {
+          JNIEXPORT jlong JNICALL Java_com_ngocnhi_meridianmusic_MmStretch_create(JNIEnv *, jclass, jint ch, jfloat rate) {
+            H *h = new H(); h->ch = ch; h->rate = rate; h->s.presetDefault(ch, rate); return (jlong) h; }
+          JNIEXPORT void JNICALL Java_com_ngocnhi_meridianmusic_MmStretch_setTone(JNIEnv *, jclass, jlong p, jfloat semi, jboolean formant) {
+            H *h = (H *) p; setT(h->s, semi, 8000.0f / h->rate, 0); setF(h->s, formant != 0, 0); }
+          JNIEXPORT void JNICALL Java_com_ngocnhi_meridianmusic_MmStretch_reset(JNIEnv *, jclass, jlong p) { ((H *) p)->s.reset(); }
+          JNIEXPORT jint JNICALL Java_com_ngocnhi_meridianmusic_MmStretch_latency(JNIEnv *, jclass, jlong p) {
+            H *h = (H *) p; return h->s.inputLatency() + h->s.outputLatency(); }
+          JNIEXPORT void JNICALL Java_com_ngocnhi_meridianmusic_MmStretch_destroy(JNIEnv *, jclass, jlong p) { delete (H *) p; }
+          JNIEXPORT void JNICALL Java_com_ngocnhi_meridianmusic_MmStretch_process(JNIEnv *env, jclass, jlong p,
+              jfloatArray inL, jfloatArray inR, jfloatArray outL, jfloatArray outR, jint n) {
+            H *h = (H *) p;
+            if ((int) h->a.size() < n) { h->a.resize(n); h->b.resize(n); h->c.resize(n); h->d.resize(n); }
+            env->GetFloatArrayRegion(inL, 0, n, h->a.data());
+            env->GetFloatArrayRegion(inR, 0, n, h->b.data());
+            float *in[2] = { h->a.data(), h->b.data() };
+            float *out[2] = { h->c.data(), h->d.data() };
+            h->s.process(in, n, out, n);
+            env->SetFloatArrayRegion(outL, 0, n, h->c.data());
+            env->SetFloatArrayRegion(outR, 0, n, h->d.data());
+          }
+          }
+          EOF
+      - name: Bien dich
+        run: |
+          cd work
+          CXX=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++
+          build_it() {
+            INC="-I stretch -I stretch/include"
+            for d in $(find stretch -maxdepth 3 -type d -not -path '*/.git*'); do INC="$INC -I $d"; done
+            $CXX -std=c++17 -O3 -ffast-math -fPIC -shared $INC jni.cpp -o libmeridianstretch.so \
+              -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--gc-sections -llog >> log.txt 2>&1
+          }
+          echo "== ban moi nhat" >> log.txt
+          if ! build_it; then
+            for t in $(cd stretch && git tag --sort=-creatordate | head -8); do
+              echo "== thu ban $t" >> log.txt
+              (cd stretch && git checkout -q "$t" && git submodule update --init --recursive -q) || continue
+              if build_it; then break; fi
+            done
+          fi
+          (cd stretch && git log -1 --format='%H %d %s') >> log.txt
+          ls -la libmeridianstretch.so >> log.txt 2>&1 || true
+      - name: Dang ket qua
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd work
+          gh release delete ketqua -y --cleanup-tag -R ${{ github.repository }} || true
+          if [ -f libmeridianstretch.so ]; then
+            gh release create ketqua libmeridianstretch.so log.txt -t "Ket qua" -n "Thanh cong" -R ${{ github.repository }}
+          else
+            gh release create ketqua log.txt -t "Ket qua" -n "Loi, gui log.txt cho Claude" -R ${{ github.repository }}
+          fi
